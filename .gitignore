@@ -1,0 +1,19 @@
+# Binaries
+pdf-processor
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Temporary and output files
+*.tmp
+*.pdf
+images/
+pages_md/
+*-md/
+Test_Benchmark*
+
+# IDE / OS
+.DS_Store
+.vscode/
+.idea/
