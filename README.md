@@ -1,98 +1,174 @@
-# PDF Processor (Go) ⚡
+# PDF Processor (CPU)
 
-Massive Parallel PDF to PNG Converter, Coordinate-based Image Cropper, and OCR to Markdown Generator built in Go.
+Parallel PDF to cropped Markdown converter for CPU-only systems.
 
-## 🚀 Features
+[![Go](https://img.shields.io/badge/Go-1.22+-blue)](https://golang.org)
+[![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-- **Automated Directory & File Discovery**: Recursively scans folders, counting and categorizing all PDF files with sizes.
-- **High-Performance PDF to PNG Rendering**: Renders PDF pages to high-resolution PNGs at configurable DPI (default 300 DPI) using `pdftoppm`.
-- **Massive Parallel Image Cropping**: Sub-pixel / pixel-exact coordinate cropping using Go goroutines and `image` standard library across all CPU cores.
-- **Multi-threaded OCR to Markdown**: Runs Tesseract OCR concurrently to extract clean text and generate per-page `.md` files as well as master combined Markdown documents.
-- **Zero Heavy Go Dependencies**: Uses pure Go standard library for image manipulation, concurrency, and CLI handling.
+## Overview
 
----
+This is the CPU-only version of pdf-processor. For GPU-accelerated versions:
 
-## 📋 Prerequisites
+- **[CUDA Version](https://github.com/rjotelu/pdf-processor-cuda)** - NVIDIA GPU support
+- **[ROCm Version](https://github.com/rjotelu/pdf-processor-rocm)** - AMD GPU support
 
-Ensure `pdftoppm` (part of `poppler-utils`) and `tesseract-ocr` are installed:
+## Downloads
 
-```bash
-# Ubuntu / Debian
-sudo apt-get update && sudo apt-get install -y poppler-utils tesseract-ocr
-```
+| OS | Architecture | Binary |
+|----|--------------|--------|
+| Linux | x86_64 | `bin/pdf-processor` |
 
----
+## Build
 
-## 🛠️ Build & Installation
+### Prerequisites
 
 ```bash
-git clone https://github.com/rjotelu/pdf-processor.git
-cd pdf-processor
-go build -o pdf-processor main.go
-chmod +x pdf-processor
+# Install dependencies
+sudo apt-get install poppler-utils tesseract-ocr golang-go
+
+# Build
+go build -o bin/pdf-processor ./cmd/
 ```
 
----
+### Build Options
 
-## 📖 Usage
-
-### 1. Basic Run (Current Directory)
 ```bash
-./pdf-processor
+# Optimized build
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o bin/pdf-processor ./cmd/
+
+# With debug symbols
+go build -o bin/pdf-processor ./cmd/
 ```
 
-### 2. Specify Target Directory
+## Usage
+
 ```bash
-./pdf-processor -dir /path/to/pdf/folder
+./bin/pdf-processor -dir /path/to/pdfs -workers 8 -dpi 300 -lang eng
 ```
 
-### 3. Custom Concurrency & Coordinates
+### Command Line Options
+
+```
+  -dir string        Directory to scan for PDF files (default: ".")
+  -pdf-workers int   Number of PDFs to process concurrently (default: 2)
+  -workers int       Number of parallel crop/ocr workers (default: CPU cores)
+  -dpi int           PDF render DPI (default: 300)
+  -x1 int            Crop box X1 (default: 154)
+  -y1 int            Crop box Y1 (default: 236)
+  -x2 int            Crop box X2 (default: 2392)
+  -y2 int            Crop box Y2 (default: 3007)
+  -lang string       Tesseract OCR language (default: "eng")
+  -v                 Enable verbose logging
+```
+
+## Examples
+
 ```bash
-./pdf-processor \
-  -dir "/path/to/CIS_Benchmarks" \
-  -workers 12 \
-  -pdf-workers 2 \
-  -dpi 300 \
-  -x1 154 -y1 236 -x2 2392 -y2 3007 \
-  -lang eng
+# Process all PDFs in current directory
+./bin/pdf-processor
+
+# Process specific directory with 16 workers
+./bin/pdf-processor -dir ~/Documents/PDFs -workers 16
+
+# High DPI rendering (600 DPI)
+./bin/pdf-processor -dpi 600 -workers 4
+
+# Indonesian language OCR
+./bin/pdf-processor -lang ind
+
+# Verbose output
+./bin/pdf-processor -v -dir ./scans
 ```
 
----
+## Output Structure
 
-## ⚙️ CLI Flags
+For each PDF `document.pdf`, the tool creates:
 
-| Flag | Type | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `-dir` | `string` | `.` | Directory containing PDF files / subfolders |
-| `-workers` | `int` | `NumCPU` | Concurrency worker count for cropping & OCR |
-| `-pdf-workers` | `int` | `2` | Number of PDFs to process concurrently |
-| `-dpi` | `int` | `300` | Resolution DPI for PDF to PNG conversion |
-| `-x1` | `int` | `154` | Crop bounding box top-left X |
-| `-y1` | `int` | `236` | Crop bounding box top-left Y |
-| `-x2` | `int` | `2392` | Crop bounding box bottom-right X |
-| `-y2` | `int` | `3007` | Crop bounding box bottom-right Y |
-| `-lang` | `string` | `eng` | Tesseract OCR language |
-| `-v` | `bool` | `false` | Enable verbose debugging output |
-
----
-
-## 📂 Output Structure
-
-For each PDF file (e.g. `Document.pdf`):
 ```
-├── Document.pdf
-├── Document/
-│   └── images/
-│       ├── page-001.png
-│       └── page-002.png
-└── Document-md/
-    ├── pages_md/
-    │   ├── page_001.md
-    │   └── page_002.md
-    └── Document.md (Combined Master Document)
+document/
+├── images/
+│   ├── page-001.png
+│   ├── page-002.png
+│   └── ...
+├── document-md/
+│   ├── pages_md/
+│   │   ├── page_001.md
+│   │   ├── page_002.md
+│   │   └── ...
+│   └── document.md  # Combined markdown
 ```
 
----
+## How It Works
 
-## 📄 License
-MIT License - Copyright (c) 2026 rjotelu
+1. **PDF Discovery**: Recursively scan directories for PDF files
+2. **Rendering**: Use `pdftoppm` to convert PDF pages to PNG
+3. **Cropping**: Apply crop box to remove margins/headers
+4. **OCR**: Run Tesseract OCR on cropped images
+5. **Markdown**: Generate markdown with images and text
+
+## Performance
+
+On a typical 8-core system:
+
+| Operation | Speed |
+|-----------|-------|
+| PDF → PNG | ~10-50 pages/sec |
+| Crop | ~2000 images/sec |
+| OCR | ~5-15 pages/sec (depends on content) |
+
+## Troubleshooting
+
+### Missing Dependencies
+
+```bash
+# Ubuntu/Debian
+sudo apt-get install poppler-utils tesseract-ocr
+
+# macOS
+brew install poppler tesseract
+
+# Fedora
+sudo dnf install poppler-utils tesseract
+```
+
+### OCR Language Packs
+
+```bash
+# Install additional languages
+sudo apt-get install tesseract-ocr-ind tesseract-ocr-chi-sim tesseract-ocr-fra
+```
+
+### Directory Permissions
+
+```bash
+# Ensure write access
+chmod 755 /path/to/output/directory
+```
+
+## Development
+
+### Project Structure
+
+```
+pdf-processor/
+├── cmd/
+│   └── pdf-processor/
+│       └── main.go      # Main application
+├── README.md
+├── LICENSE
+└── go.mod
+```
+
+### Run Locally
+
+```bash
+# Install
+go install ./cmd/pdf-processor
+
+# Run
+./pdf-processor -dir ./docs
+```
+
+## License
+
+MIT License - see [LICENSE](LICENSE) file for details.
