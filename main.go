@@ -41,6 +41,7 @@ type Config struct {
 	Checkpoint    string // Path to checkpoint file for resume
 	NoCleanup     bool   // Keep intermediate files
 	SkipEmpty     bool   // Skip pages with no extracted text
+	StripHeader   bool   // Remove header and image from individual page files
 }
 
 type PDFTask struct {
@@ -94,6 +95,7 @@ func main() {
 	flag.StringVar(&cfg.Checkpoint, "checkpoint", "", "Path to checkpoint file for resume support")
 	flag.BoolVar(&cfg.NoCleanup, "no-cleanup", false, "Keep intermediate image files")
 	flag.BoolVar(&cfg.SkipEmpty, "skip-empty", false, "Skip pages with no extracted text (delete individual page file)")
+	flag.BoolVar(&cfg.StripHeader, "strip-header", false, "Remove header and image from individual page files")
 	flag.Parse()
 
 	absRoot, err := filepath.Abs(cfg.RootDir)
@@ -568,8 +570,10 @@ func writePageOutput(task *PDFTask, pageNum int, imgPath, text string, cfg Confi
 		content = fmt.Sprintf("--- Page %d ---\n%s\n\n", pageNum, trimmedText)
 	default: // md
 		var sb strings.Builder
-		sb.WriteString(fmt.Sprintf("# Page %d\n\n", pageNum))
-		sb.WriteString(fmt.Sprintf("![Page %d](%s)\n\n", pageNum, relImgPath))
+		if !cfg.StripHeader {
+			sb.WriteString(fmt.Sprintf("# Page %d\n\n", pageNum))
+			sb.WriteString(fmt.Sprintf("![Page %d](%s)\n\n", pageNum, relImgPath))
+		}
 		sb.WriteString(trimmedText)
 		sb.WriteString("\n")
 		content = sb.String()
