@@ -27,37 +27,40 @@ This is the CPU-only version of pdf-processor. For GPU-accelerated versions:
 sudo apt-get install poppler-utils tesseract-ocr golang-go
 
 # Build
-go build -o bin/pdf-processor ./cmd/
+go build -o pdf-processor main.go
 ```
 
 ### Build Options
 
 ```bash
-# Optimized build
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o bin/pdf-processor ./cmd/
+# Optimized build (smaller binary)
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o pdf-processor main.go
 
 # With debug symbols
-go build -o bin/pdf-processor ./cmd/
+go build -o pdf-processor main.go
 ```
 
 ## Usage
 
 ```bash
-./bin/pdf-processor -dir /path/to/pdfs -workers 8 -dpi 300 -lang eng
+./pdf-processor -dir /path/to/pdfs -pdf-workers 4 -workers 8 -dpi 300 -lang eng
 ```
 
 ### Command Line Options
 
 ```
   -dir string        Directory to scan for PDF files (default: ".")
-  -pdf-workers int   Number of PDFs to process concurrently (default: 2)
-  -workers int       Number of parallel crop/ocr workers (default: CPU cores)
+  -pdf-workers int   Number of PDF files to process concurrently (default: 2)
+  -workers int       Number of parallel crop/ocr workers per PDF (default: CPU cores)
   -dpi int           PDF render DPI (default: 300)
   -x1 int            Crop box X1 (default: 154)
   -y1 int            Crop box Y1 (default: 236)
   -x2 int            Crop box X2 (default: 2392)
   -y2 int            Crop box Y2 (default: 3007)
   -lang string       Tesseract OCR language (default: "eng")
+  -format string     Output format: md, txt, json (default: "md")
+  -checkpoint string Path to checkpoint file for resume support
+  -no-cleanup        Keep intermediate image files
   -v                 Enable verbose logging
 ```
 
@@ -65,19 +68,25 @@ go build -o bin/pdf-processor ./cmd/
 
 ```bash
 # Process all PDFs in current directory
-./bin/pdf-processor
+./pdf-processor
 
-# Process specific directory with 16 workers
-./bin/pdf-processor -dir ~/Documents/PDFs -workers 16
+# Process specific directory with 4 concurrent PDFs, 8 workers each
+./pdf-processor -dir ~/Documents/PDFs -pdf-workers 4 -workers 8
 
 # High DPI rendering (600 DPI)
-./bin/pdf-processor -dpi 600 -workers 4
+./pdf-processor -dpi 600 -workers 4
 
 # Indonesian language OCR
-./bin/pdf-processor -lang ind
+./pdf-processor -lang ind
+
+# Output as JSON
+./pdf-processor -format json
+
+# Resume interrupted processing
+./pdf-processor -dir ./scans -checkpoint progress.json
 
 # Verbose output
-./bin/pdf-processor -v -dir ./scans
+./pdf-processor -v -dir ./scans
 ```
 
 ## Output Structure
@@ -98,13 +107,54 @@ document/
 │   └── document.md  # Combined markdown
 ```
 
+### JSON Output Format (`-format json`)
+
+```json
+{
+  "title": "document",
+  "exported": "2024-01-15T10:30:00",
+  "total_pages": 42,
+  "pages": [
+    {
+      "page_num": 1,
+      "image": "../images/page-001.png",
+      "text": "Extracted text content..."
+    }
+  ]
+}
+```
+
 ## How It Works
 
 1. **PDF Discovery**: Recursively scan directories for PDF files
 2. **Rendering**: Use `pdftoppm` to convert PDF pages to PNG
-3. **Cropping**: Apply crop box to remove margins/headers
-4. **OCR**: Run Tesseract OCR on cropped images
-5. **Markdown**: Generate markdown with images and text
+3. **Cropping**: Apply crop box to remove margins/headers (parallel)
+4. **OCR**: Run Tesseract OCR on cropped images (parallel)
+5. **Output**: Generate combined file (md/txt/json) + individual page files
+
+## Resume Support
+
+Use checkpoint file to resume interrupted processing:
+
+```bash
+# Start processing with checkpoint
+./pdf-processor -dir ./large-collection -checkpoint progress.json
+
+# If interrupted, just run the same command again
+./pdf-processor -dir ./large-collection -checkpoint progress.json
+# Already processed PDFs will be skipped automatically
+```
+
+Checkpoint file format (`progress.json`):
+```json
+{
+  "processed_pdfs": ["doc1", "doc2", "doc3"],
+  "processed_pages": {
+    "doc4": [1, 2, 3]
+  },
+  "last_updated": "2024-01-15T10:30:00Z"
+}
+```
 
 ## Performance
 
@@ -115,6 +165,14 @@ On a typical 8-core system:
 | PDF → PNG | ~10-50 pages/sec |
 | Crop | ~2000 images/sec |
 | OCR | ~5-15 pages/sec (depends on content) |
+| Concurrent PDFs | Linear scaling up to I/O limits |
+
+### Performance Tips
+
+- Use `-pdf-workers 2-4` for best throughput with multiple PDFs
+- Set `-workers` to your CPU core count for OCR
+- SSD storage significantly improves performance
+- Lower DPI (150-200) for faster processing if quality allows
 
 ## Troubleshooting
 
@@ -145,29 +203,12 @@ sudo apt-get install tesseract-ocr-ind tesseract-ocr-chi-sim tesseract-ocr-fra
 chmod 755 /path/to/output/directory
 ```
 
-## Development
+### Out of Memory
 
-### Project Structure
-
-```
-pdf-processor/
-├── cmd/
-│   └── pdf-processor/
-│       └── main.go      # Main application
-├── README.md
-├── LICENSE
-└── go.mod
-```
-
-### Run Locally
-
-```bash
-# Install
-go install ./cmd/pdf-processor
-
-# Run
-./pdf-processor -dir ./docs
-```
+If processing very large PDFs:
+- Reduce `-workers` to limit concurrent OCR processes
+- Reduce `-pdf-workers` to limit concurrent PDFs
+- Use lower `-dpi` setting
 
 ## License
 
