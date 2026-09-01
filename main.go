@@ -40,6 +40,7 @@ type Config struct {
 	Quality       int    // JPEG quality (1-100), 0 = PNG
 	Checkpoint    string // Path to checkpoint file for resume
 	NoCleanup     bool   // Keep intermediate files
+	SkipEmpty     bool   // Skip pages with no extracted text
 }
 
 type PDFTask struct {
@@ -92,6 +93,7 @@ func main() {
 	flag.IntVar(&cfg.Quality, "quality", 0, "JPEG quality 1-100 (0=PNG, default)")
 	flag.StringVar(&cfg.Checkpoint, "checkpoint", "", "Path to checkpoint file for resume support")
 	flag.BoolVar(&cfg.NoCleanup, "no-cleanup", false, "Keep intermediate image files")
+	flag.BoolVar(&cfg.SkipEmpty, "skip-empty", false, "Skip pages with no extracted text (delete individual page file)")
 	flag.Parse()
 
 	absRoot, err := filepath.Abs(cfg.RootDir)
@@ -246,11 +248,11 @@ func processSinglePDF(task *PDFTask, cfg Config, checkpoint *Checkpoint, totalRe
 	// Generate combined output
 	switch cfg.Format {
 	case "json":
-		err = generateJSONOutput(task, ocrResults)
+		err = generateJSONOutput(task, ocrResults, cfg.SkipEmpty)
 	case "txt":
-		err = generateTextOutput(task, ocrResults)
+		err = generateTextOutput(task, ocrResults, cfg.SkipEmpty)
 	default:
-		err = generateCombinedMarkdown(task.BaseName, filepath.Join(task.MDDir, task.BaseName+".md"), ocrResults)
+		err = generateCombinedMarkdown(task.BaseName, filepath.Join(task.MDDir, task.BaseName+".md"), ocrResults, cfg.SkipEmpty)
 	}
 	if err != nil {
 		return fmt.Errorf("generate output: %w", err)
@@ -490,6 +492,20 @@ func ocrToMarkdownParallel(task *PDFTask, pngFiles []string, cfg Config, numWork
 					text = fmt.Sprintf("[OCR Error: %v]", err)
 				}
 
+				trimmedText := strings.TrimSpace(text)
+
+				// Skip empty pages if flag is set
+				if cfg.SkipEmpty && trimmedText == "" {
+					mu.Lock()
+					results = append(results, &PageResult{
+						PageNum:  job.PageNum,
+						FileName: filepath.Base(job.FilePath),
+						Text:     "",
+					})
+					mu.Unlock()
+					continue
+				}
+
 				// Write individual page file
 				if err := writePageOutput(task, job.PageNum, job.FilePath, text, cfg); err != nil && cfg.Verbose {
 					fmt.Printf("     [!] Write error: %v\n", err)
@@ -605,7 +621,7 @@ func batchTesseract(imgPaths []string, lang string) (map[string]string, error) {
 	return results, nil
 }
 
-func generateCombinedMarkdown(title, outPath string, pages []*PageResult) error {
+func generateCombinedMarkdown(title, outPath string, pages []*PageResult, skipEmpty bool) error {
 	var sb strings.Builder
 	now := time.Now().Format("2006-01-02 15:04:05")
 
@@ -614,6 +630,10 @@ func generateCombinedMarkdown(title, outPath string, pages []*PageResult) error 
 	sb.WriteString("---\n\n")
 
 	for _, p := range pages {
+		// Skip empty pages if flag is set
+		if skipEmpty && strings.TrimSpace(p.Text) == "" {
+			continue
+		}
 		sb.WriteString(fmt.Sprintf("## Page %d\n\n", p.PageNum))
 		sb.WriteString(fmt.Sprintf("![Page %d](images/%s)\n\n", p.PageNum, p.FileName))
 		if text := strings.TrimSpace(p.Text); text != "" {
@@ -626,19 +646,29 @@ func generateCombinedMarkdown(title, outPath string, pages []*PageResult) error 
 	return os.WriteFile(outPath, []byte(sb.String()), 0644)
 }
 
-func generateJSONOutput(task *PDFTask, pages []*PageResult) error {
+func generateJSONOutput(task *PDFTask, pages []*PageResult, skipEmpty bool) error {
 	type document struct {
-		Title     string `json:"title"`
-		Exported  string `json:"exported"`
-		TotalPages int `json:"total_pages"`
-		Pages     []*PageResult `json:"pages"`
+		Title      string       `json:"title"`
+		Exported   string       `json:"exported"`
+		TotalPages int          `json:"total_pages"`
+		Pages      []*PageResult `json:"pages"`
+	}
+
+	filtered := pages
+	if skipEmpty {
+		filtered = make([]*PageResult, 0, len(pages))
+		for _, p := range pages {
+			if strings.TrimSpace(p.Text) != "" {
+				filtered = append(filtered, p)
+			}
+		}
 	}
 
 	doc := document{
 		Title:      task.BaseName,
 		Exported:   time.Now().Format("2006-01-02T15:04:05"),
-		TotalPages: len(pages),
-		Pages:      pages,
+		TotalPages: len(filtered),
+		Pages:      filtered,
 	}
 
 	jsonPath := filepath.Join(task.MDDir, task.BaseName+".json")
@@ -649,14 +679,25 @@ func generateJSONOutput(task *PDFTask, pages []*PageResult) error {
 	return os.WriteFile(jsonPath, jsonBytes, 0644)
 }
 
-func generateTextOutput(task *PDFTask, pages []*PageResult) error {
+func generateTextOutput(task *PDFTask, pages []*PageResult, skipEmpty bool) error {
 	var sb strings.Builder
+
+	filtered := pages
+	if skipEmpty {
+		filtered = make([]*PageResult, 0, len(pages))
+		for _, p := range pages {
+			if strings.TrimSpace(p.Text) != "" {
+				filtered = append(filtered, p)
+			}
+		}
+	}
+
 	sb.WriteString(fmt.Sprintf("DOCUMENT: %s\n", task.BaseName))
 	sb.WriteString(fmt.Sprintf("Exported: %s\n", time.Now().Format("2006-01-02 15:04:05")))
-	sb.WriteString(fmt.Sprintf("Pages: %d\n\n", len(pages)))
+	sb.WriteString(fmt.Sprintf("Pages: %d\n\n", len(filtered)))
 	sb.WriteString(strings.Repeat("=", 80) + "\n\n")
 
-	for _, p := range pages {
+	for _, p := range filtered {
 		sb.WriteString(fmt.Sprintf("--- Page %d ---\n\n", p.PageNum))
 		sb.WriteString(strings.TrimSpace(p.Text))
 		sb.WriteString("\n\n")
