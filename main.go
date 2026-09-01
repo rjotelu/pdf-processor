@@ -243,17 +243,6 @@ func processSinglePDF(task *PDFTask, cfg Config, checkpoint *Checkpoint, totalRe
 	ocrResults := ocrToMarkdownParallel(task, pngFiles, cfg, cfg.Workers, checkpoint)
 	atomic.AddInt64(totalOCR, int64(len(ocrResults)))
 
-	// Count empty pages
-	emptyCount := 0
-	for _, r := range ocrResults {
-		if strings.TrimSpace(r.Text) == "" {
-			emptyCount++
-		}
-	}
-	if emptyCount > 0 {
-		fmt.Printf("     [!] %d page(s) with no extracted text\n", emptyCount)
-	}
-
 	// Generate combined output
 	switch cfg.Format {
 	case "json":
@@ -541,11 +530,6 @@ func writePageOutput(task *PDFTask, pageNum int, imgPath, text string, cfg Confi
 	relImgPath := fmt.Sprintf("../images/%s", filepath.Base(imgPath))
 	trimmedText := strings.TrimSpace(text)
 
-	// Handle empty OCR result
-	if trimmedText == "" {
-		trimmedText = "_[No text detected on this page]_"
-	}
-
 	switch cfg.Format {
 	case "json":
 		type pageData struct {
@@ -624,20 +608,10 @@ func batchTesseract(imgPaths []string, lang string) (map[string]string, error) {
 func generateCombinedMarkdown(title, outPath string, pages []*PageResult) error {
 	var sb strings.Builder
 	now := time.Now().Format("2006-01-02 15:04:05")
-	emptyCount := 0
-
-	for _, p := range pages {
-		if strings.TrimSpace(p.Text) == "" {
-			emptyCount++
-		}
-	}
 
 	sb.WriteString(fmt.Sprintf("# %s\n\n", title))
-	sb.WriteString(fmt.Sprintf("> OCR Exported on %s | Total Pages: %d", now, len(pages)))
-	if emptyCount > 0 {
-		sb.WriteString(fmt.Sprintf(" | Empty Pages: %d", emptyCount))
-	}
-	sb.WriteString("\n\n---\n\n")
+	sb.WriteString(fmt.Sprintf("> OCR Exported on %s | Total Pages: %d\n\n", now, len(pages)))
+	sb.WriteString("---\n\n")
 
 	for _, p := range pages {
 		sb.WriteString(fmt.Sprintf("## Page %d\n\n", p.PageNum))
@@ -645,8 +619,6 @@ func generateCombinedMarkdown(title, outPath string, pages []*PageResult) error 
 		if text := strings.TrimSpace(p.Text); text != "" {
 			sb.WriteString(text)
 			sb.WriteString("\n\n")
-		} else {
-			sb.WriteString("_[No text detected on this page]_\n\n")
 		}
 		sb.WriteString("---\n\n")
 	}
@@ -679,30 +651,14 @@ func generateJSONOutput(task *PDFTask, pages []*PageResult) error {
 
 func generateTextOutput(task *PDFTask, pages []*PageResult) error {
 	var sb strings.Builder
-	emptyCount := 0
-
-	for _, p := range pages {
-		if strings.TrimSpace(p.Text) == "" {
-			emptyCount++
-		}
-	}
-
 	sb.WriteString(fmt.Sprintf("DOCUMENT: %s\n", task.BaseName))
 	sb.WriteString(fmt.Sprintf("Exported: %s\n", time.Now().Format("2006-01-02 15:04:05")))
-	sb.WriteString(fmt.Sprintf("Pages: %d", len(pages)))
-	if emptyCount > 0 {
-		sb.WriteString(fmt.Sprintf(" (Empty: %d)", emptyCount))
-	}
-	sb.WriteString("\n\n")
+	sb.WriteString(fmt.Sprintf("Pages: %d\n\n", len(pages)))
 	sb.WriteString(strings.Repeat("=", 80) + "\n\n")
 
 	for _, p := range pages {
 		sb.WriteString(fmt.Sprintf("--- Page %d ---\n\n", p.PageNum))
-		if text := strings.TrimSpace(p.Text); text != "" {
-			sb.WriteString(text)
-		} else {
-			sb.WriteString("[No text detected on this page]")
-		}
+		sb.WriteString(strings.TrimSpace(p.Text))
 		sb.WriteString("\n\n")
 	}
 
