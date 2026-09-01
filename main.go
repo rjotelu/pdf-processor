@@ -22,6 +22,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 // Config holds all user parameters
@@ -42,6 +43,7 @@ type Config struct {
 	NoCleanup     bool   // Keep intermediate files
 	SkipEmpty     bool   // Skip pages with no extracted text
 	StripHeader   bool   // Remove header and image from individual page files
+	Pretty        bool   // Format text for better readability
 }
 
 type PDFTask struct {
@@ -96,6 +98,7 @@ func main() {
 	flag.BoolVar(&cfg.NoCleanup, "no-cleanup", false, "Keep intermediate image files")
 	flag.BoolVar(&cfg.SkipEmpty, "skip-empty", false, "Skip pages with no extracted text (delete individual page file)")
 	flag.BoolVar(&cfg.StripHeader, "strip-header", false, "Remove header and image from individual page files")
+	flag.BoolVar(&cfg.Pretty, "pretty", false, "Format text for better readability (join lines, fix bullets)")
 	flag.Parse()
 
 	absRoot, err := filepath.Abs(cfg.RootDir)
@@ -553,6 +556,11 @@ func writePageOutput(task *PDFTask, pageNum int, imgPath, text string, cfg Confi
 	relImgPath := fmt.Sprintf("../images/%s", filepath.Base(imgPath))
 	trimmedText := strings.TrimSpace(text)
 
+	// Apply pretty formatting if enabled
+	if cfg.Pretty && cfg.Format == "md" {
+		trimmedText = formatText(text)
+	}
+
 	switch cfg.Format {
 	case "json":
 		type pageData struct {
@@ -610,6 +618,62 @@ func runTesseract(imgPath, lang string) (string, error) {
 		return out.String(), nil
 	}
 	return "", lastErr
+}
+
+// formatText improves OCR output readability by joining broken lines,
+// fixing bullet points, and adding proper spacing.
+func formatText(text string) string {
+	lines := strings.Split(text, "\n")
+	var result strings.Builder
+	var paragraph strings.Builder
+
+	flushParagraph := func() {
+		if paragraph.Len() > 0 {
+			result.WriteString(strings.TrimSpace(paragraph.String()))
+			result.WriteString("\n\n")
+			paragraph.Reset()
+		}
+	}
+
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+
+		// Empty line = paragraph break
+		if trimmed == "" {
+			flushParagraph()
+			continue
+		}
+
+		// Fix bullet points: lines starting with "e " that look like bullets
+		if strings.HasPrefix(trimmed, "e ") && len(trimmed) > 2 {
+			rest := strings.TrimPrefix(trimmed, "e ")
+			// Convert to markdown bullet if it looks like a list item
+			if len(rest) > 10 && !strings.Contains(rest, ".com") && !strings.Contains(rest, "http") {
+				// Check if first char is uppercase (likely a list item)
+				firstChar := []rune(rest)[0]
+				if unicode.IsUpper(firstChar) {
+					trimmed = "- " + rest
+				}
+			}
+		}
+
+		// Check if line starts a new section (short line ending with :)
+		isLabel := strings.HasSuffix(trimmed, ":") && len(trimmed) < 50
+
+		if paragraph.Len() > 0 {
+			// Join with space - tesseract hard-wraps lines
+			paragraph.WriteString(" ")
+		}
+		paragraph.WriteString(trimmed)
+
+		// Flush if line ends with sentence terminator or is a label
+		if isLabel || strings.HasSuffix(trimmed, ".") || strings.HasSuffix(trimmed, ":") {
+			flushParagraph()
+		}
+	}
+
+	flushParagraph()
+	return result.String()
 }
 
 // BatchTesseract runs OCR on multiple images in a single tesseract invocation
