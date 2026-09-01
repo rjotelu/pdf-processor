@@ -493,9 +493,10 @@ func ocrToMarkdownParallel(task *PDFTask, pngFiles []string, cfg Config, numWork
 				}
 
 				trimmedText := strings.TrimSpace(text)
+				isEmpty := trimmedText == "" || strings.HasPrefix(trimmedText, "[OCR Error:")
 
-				// Skip empty pages if flag is set
-				if cfg.SkipEmpty && trimmedText == "" {
+				// Skip empty/error pages if flag is set
+				if cfg.SkipEmpty && isEmpty {
 					mu.Lock()
 					results = append(results, &PageResult{
 						PageNum:  job.PageNum,
@@ -503,6 +504,10 @@ func ocrToMarkdownParallel(task *PDFTask, pngFiles []string, cfg Config, numWork
 						Text:     "",
 					})
 					mu.Unlock()
+
+					// Remove the file if it was already written with error
+					pageFile := filepath.Join(task.PagesMDDir, fmt.Sprintf("page_%03d.md", job.PageNum))
+					os.Remove(pageFile)
 					continue
 				}
 
@@ -583,16 +588,24 @@ func writePageOutput(task *PDFTask, pageNum int, imgPath, text string, cfg Confi
 }
 
 func runTesseract(imgPath, lang string) (string, error) {
-	cmd := exec.Command("tesseract", imgPath, "stdout", "-l", lang, "--psm", "6")
-	var out bytes.Buffer
-	var errOut bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errOut
+	var lastErr error
+	for attempt := 1; attempt <= 3; attempt++ {
+		cmd := exec.Command("tesseract", imgPath, "stdout", "-l", lang, "--psm", "6")
+		var out bytes.Buffer
+		var errOut bytes.Buffer
+		cmd.Stdout = &out
+		cmd.Stderr = &errOut
 
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("%v: %s", err, errOut.String())
+		if err := cmd.Run(); err != nil {
+			lastErr = fmt.Errorf("%v: %s", err, errOut.String())
+			if attempt < 3 {
+				time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
+			}
+			continue
+		}
+		return out.String(), nil
 	}
-	return out.String(), nil
+	return "", lastErr
 }
 
 // BatchTesseract runs OCR on multiple images in a single tesseract invocation
